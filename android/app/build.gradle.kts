@@ -48,10 +48,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
-    }
-
     defaultConfig {
         applicationId = "moe.n4tsu.dextop"
         // Desktop windows and task descriptions require Android 13 or later.
@@ -129,8 +125,10 @@ android {
 
     buildTypes {
         release {
-            if (releaseSigningReady) {
-                signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (releaseSigningReady) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
             }
             isMinifyEnabled = true
             isShrinkResources = true
@@ -147,6 +145,12 @@ android {
 
 flutter {
     source = "../.."
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }
 
 val generateNativeStrings by tasks.registering(Exec::class) {
@@ -191,6 +195,8 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
     // Material 3 Expressive (MaterialExpressiveTheme, floating toolbar, MaterialShapes) for Dextop Book.
     implementation("androidx.compose.material3:material3:1.5.0-alpha18")
+    // Hardware-accelerated blur for Win11 Fluent Dark chrome (applied ONLY to static wallpaper hazeSource, zero live video blur).
+    implementation("dev.chrisbanes.haze:haze:1.5.2")
     implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
     implementation("androidx.media3:media3-muxer:1.10.1")
     implementation("dev.rikka.shizuku:api:13.1.5")
@@ -213,15 +219,13 @@ dependencies {
 
 tasks.configureEach {
     if (name in setOf(
-            "packageGithubRelease",
-            "bundleGithubRelease",
             "packagePlayRelease",
             "bundlePlayRelease"
         )) {
         doFirst {
             if (!releaseSigningReady) {
                 throw GradleException(
-                    "Release signing is not configured. Copy .env.example to .env and set DEXTOP_* values."
+                    "Play release signing is not configured. Copy .env.example to .env and set DEXTOP_* values."
                 )
             }
         }

@@ -23,6 +23,12 @@ val releaseKeyPassword = releaseValue("DEXTOP_KEY_PASSWORD")
 val releaseSigningReady = listOf(releaseKeystore, releaseAlias, releaseStorePassword, releaseKeyPassword)
     .all { !it.isNullOrBlank() }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
 android {
     namespace = "moe.n4tsu.cardex"
     compileSdk = 36
@@ -30,7 +36,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = JavaVersion.VERSION_17.toString() }
     defaultConfig {
         applicationId = "moe.n4tsu.dextop.cardex.driving"
         minSdk = 33

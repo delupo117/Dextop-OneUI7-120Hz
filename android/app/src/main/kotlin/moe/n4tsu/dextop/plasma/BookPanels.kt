@@ -55,17 +55,46 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 import java.util.Calendar
 import java.util.Date
 
-/** A floating panel's surface: Material 3 container, extra-large corners and elevation. */
+/** A floating panel's surface: Win11 Fluent container, 12.dp corners, 1.dp hairline border, optional Haze blur. */
 @Composable
-internal fun BookPanelSurface(width: Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun BookPanelSurface(
+    width: Dp,
+    modifier: Modifier = Modifier,
+    hazeState: HazeState? = null,
+    blurEnabled: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    val useBlur = hazeState != null && blurEnabled
+    val bg = if (useBlur) colors.surfaceContainer.copy(alpha = 0.80f) else colors.surfaceContainer.copy(alpha = 0.96f)
+    val surfaceMod = modifier.width(width).blockPointer().let { m ->
+        if (useBlur) {
+            m.clip(shape).hazeEffect(
+                state = hazeState,
+                style = HazeStyle(
+                    backgroundColor = colors.surfaceContainer,
+                    tint = HazeTint(bg),
+                    blurRadius = 24.dp,
+                ),
+            )
+        } else m
+    }
     Surface(
-        modifier.width(width).blockPointer(),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 2.dp,
+        surfaceMod,
+        shape = shape,
+        color = if (useBlur) Color.Transparent else bg,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        shadowElevation = 12.dp,
     ) { content() }
 }
 
@@ -204,6 +233,8 @@ internal fun wifiSymbol(level: Float) = when {
  */
 internal class BookPanels(private val context: Context, private val host: BookHost) {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    var hazeState: HazeState? = null
+    var blurEnabled by mutableStateOf(false)
 
     // region quick settings
     private var page by mutableStateOf("main")
@@ -245,7 +276,7 @@ internal class BookPanels(private val context: Context, private val host: BookHo
 
     @Composable
     fun QuickSettings() {
-        BookPanelSurface(420.dp) {
+        BookPanelSurface(420.dp, hazeState = hazeState, blurEnabled = blurEnabled) {
             AnimatedContent(page, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "qs") { current ->
                 when (current) {
                     "internet" -> InternetPage()
@@ -598,7 +629,7 @@ internal class BookPanels(private val context: Context, private val host: BookHo
     @Composable
     fun CalendarPanel() {
         val colors = MaterialTheme.colorScheme
-        BookPanelSurface(380.dp) {
+        BookPanelSurface(380.dp, hazeState = hazeState, blurEnabled = blurEnabled) {
             Column(Modifier.padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.clip(CircleShape).clickable { pickingMonth = !pickingMonth }.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -645,7 +676,7 @@ internal class BookPanels(private val context: Context, private val host: BookHo
     fun MediaPanel() {
         val colors = MaterialTheme.colorScheme
         val media = BookLive.media
-        BookPanelSurface(380.dp) {
+        BookPanelSurface(380.dp, hazeState = hazeState, blurEnabled = blurEnabled) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     Box(Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(colors.primaryContainer), contentAlignment = Alignment.Center) {
@@ -686,11 +717,17 @@ internal class BookPanels(private val context: Context, private val host: BookHo
     @Composable
     fun TaskbarMenu(alwaysShow: Boolean, onToggle: (Boolean) -> Unit) {
         val colors = MaterialTheme.colorScheme
-        Surface(Modifier.blockPointer(), shape = RoundedCornerShape(28.dp), color = colors.surfaceContainerHigh) {
-            Row(Modifier.clickable { onToggle(!alwaysShow) }.padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Sym(if (alwaysShow) "visibility" else "visibility_off", colors.onSurface, 22.dp)
-                Text(tr("uiAlwaysShowTaskbar"), style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
+        Surface(
+            Modifier.blockPointer(),
+            shape = RoundedCornerShape(10.dp),
+            color = colors.surfaceContainerHigh,
+            border = BorderStroke(1.dp, colors.outlineVariant),
+            shadowElevation = 8.dp,
+        ) {
+            Row(Modifier.clickable { onToggle(!alwaysShow) }.padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Sym(if (alwaysShow) "visibility" else "visibility_off", colors.onSurface, 20.dp)
+                Text(tr("uiAlwaysShowTaskbar"), style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
                 Switch(checked = alwaysShow, onCheckedChange = onToggle)
             }
         }

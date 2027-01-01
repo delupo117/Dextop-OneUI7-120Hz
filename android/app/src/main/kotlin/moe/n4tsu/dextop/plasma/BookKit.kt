@@ -6,6 +6,7 @@ import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -173,7 +174,7 @@ internal fun BookIconButton(
     var hovered by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Box(
-        modifier.size(size).clip(CircleShape)
+        modifier.size(size).clip(RoundedCornerShape(6.dp))
             .background(if (hovered && !selected) colors.onSurface.copy(alpha = .08f) else container)
             .pointerButtons(onHover = { hovered = it })
             .clickable(onClick = onClick),
@@ -201,7 +202,7 @@ internal fun BookSlider(
     val latestChange by androidx.compose.runtime.rememberUpdatedState(onChange)
     val latestCommit by androidx.compose.runtime.rememberUpdatedState(onCommit)
     BoxWithConstraints(
-        modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(colors.surfaceContainerHighest)
+        modifier.height(42.dp).clip(RoundedCornerShape(8.dp)).background(colors.surfaceContainerHighest)
             .onGloballyPositioned { widthPx = it.size.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -223,11 +224,10 @@ internal fun BookSlider(
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        // The filled part never gets narrower than its round end around the icon.
         val filled = maxWidth * shown
-        Box(Modifier.height(48.dp).width(if (filled < 48.dp) 48.dp else filled).clip(RoundedCornerShape(24.dp))
+        Box(Modifier.height(42.dp).width(if (filled < 42.dp) 42.dp else filled).clip(RoundedCornerShape(8.dp))
             .background(colors.primary))
-        Sym(symbol, colors.onPrimary, 20.dp, filled = true, modifier = Modifier.padding(start = 14.dp))
+        Sym(symbol, colors.onPrimary, 19.dp, filled = true, modifier = Modifier.padding(start = 12.dp))
     }
 }
 
@@ -237,7 +237,7 @@ internal fun BookListItem(
     title: String,
     summary: String? = null,
     symbol: String? = null,
-    shape: Shape = RoundedCornerShape(4.dp),
+    shape: Shape = RoundedCornerShape(8.dp),
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     trailing: @Composable (RowScope.() -> Unit)? = null,
@@ -247,13 +247,14 @@ internal fun BookListItem(
     Row(
         Modifier.fillMaxWidth().clip(shape)
             .background(if (hovered && onClick != null && enabled) colors.surfaceContainerHighest else colors.surfaceContainerHigh)
+            .border(1.dp, colors.outlineVariant, shape)
             .pointerButtons(onHover = { hovered = it })
             .then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = if (summary == null) 18.dp else 14.dp),
+            .padding(horizontal = 16.dp, vertical = if (summary == null) 14.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (symbol != null) Sym(symbol, if (enabled) colors.onSurfaceVariant else colors.outline, 22.dp)
+        if (symbol != null) Sym(symbol, if (enabled) colors.onSurfaceVariant else colors.outline, 20.dp)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium,
                 color = if (enabled) colors.onSurface else colors.outline, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -264,17 +265,15 @@ internal fun BookListItem(
     }
 }
 
-/** A grouped list: the first and last rows carry the group's large corners. */
+/** A grouped list: Win11 Fluent cards with uniform 8.dp corners and crisp spacing. */
 @Composable
 internal fun BookGroup(title: String? = null, rows: List<@Composable (Shape) -> Unit>) {
     if (rows.isEmpty()) return
-    Column(Modifier.fillMaxWidth().padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (title != null) Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
-        rows.forEachIndexed { index, row ->
-            val top = if (index == 0) 20.dp else 4.dp
-            val bottom = if (index == rows.lastIndex) 20.dp else 4.dp
-            row(RoundedCornerShape(top, top, bottom, bottom))
+    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (title != null) Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+        rows.forEach { row ->
+            row(RoundedCornerShape(8.dp))
         }
     }
 }

@@ -3053,6 +3053,7 @@ internal abstract class CompositedWindowShell(
         // Menus and middle-click paste do not go through a key; offer the clipboard on focus too.
         window.linuxContainer?.let(::syncClipboardToLinux)
         updatePanelFloat()
+        syncGameFocus()
         invalidateDesktopPanel()
         if (autoMode) { layoutAutoWorkspace();autoUi?.updateTasks() }
     }
@@ -4265,6 +4266,51 @@ internal abstract class CompositedWindowShell(
         bookUi?.openWindow("widgets")
     }
 
+    override fun openTaskManager(tab: String?) {
+        dismissPopup()
+        bookUi?.openWindow("taskmgr", tab)
+    }
+
+    override fun openFileExplorer(path: String?) {
+        dismissPopup()
+        bookUi?.openWindow("explorer", path)
+    }
+
+    override fun toggleStartMenu() {
+        val ui = bookUi
+        if (ui != null) ui.toggleLauncher() else toggleKickoff()
+    }
+
+    override fun setDefaultLauncher() {
+        dismissPopup()
+        val ctx = service
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val rm = ctx.getSystemService(android.app.role.RoleManager::class.java)
+                if (rm != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME) &&
+                    !rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)
+                ) {
+                    val intent = rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(intent)
+                    return@runCatching
+                }
+            }
+            ctx.startActivity(
+                Intent(android.provider.Settings.ACTION_HOME_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
+    private fun syncGameFocus() {
+        val ctx = service
+        val activePkg = windows.firstOrNull { it.id == activeId && isShown(it) }?.packageName
+        val enabled = BookStore.flag(ctx, BookStore.GAME_FOCUS_ENABLED, true)
+        val isGameFocus = enabled && activePkg != null && activePkg in BookStore.gameFocusPackages(ctx)
+        bookUi?.setGameFocusActive(isGameFocus)
+    }
+
     /** Book: the snap layouts under the maximize button. */
     override fun showSnapMenu(window: V2Window, anchor: RectF) {
         val ui = bookUi ?: return
@@ -4576,7 +4622,7 @@ internal abstract class CompositedWindowShell(
                 } else {
                     val open = metaDown && !metaCombo
                     metaDown = false
-                    if (switcher != null || switcherRequested) commitSwitcher() else if (open) toggleKickoff()
+                    if (switcher != null || switcherRequested) commitSwitcher() else if (open) toggleStartMenu()
                 }
                 return true
             }
@@ -4612,7 +4658,7 @@ internal abstract class CompositedWindowShell(
                     else { active.view.content.requestFocus(); active.view.content.requestPointerCapture() }
                     true
                 }
-                meta && code == KeyEvent.KEYCODE_TAB -> {
+                (meta || alt) && code == KeyEvent.KEYCODE_TAB -> {
                     val view = switcher
                     if (view == null) {
                         if (!switcherRequested) showSwitcher(shift)
@@ -4622,6 +4668,9 @@ internal abstract class CompositedWindowShell(
                     }
                     true
                 }
+                ctrl && shift && code == KeyEvent.KEYCODE_ESCAPE -> { openTaskManager(); true }
+                meta && code == KeyEvent.KEYCODE_E -> { openFileExplorer(); true }
+                meta && code == KeyEvent.KEYCODE_I -> { openBookSettings("system"); true }
                 meta && code == KeyEvent.KEYCODE_SPACE -> { showKRunner(); true }
                 meta && (code == KeyEvent.KEYCODE_W || code == KeyEvent.KEYCODE_G) -> { toggleOverview(); true }
                 meta && code == KeyEvent.KEYCODE_D -> { togglePeek(); true }

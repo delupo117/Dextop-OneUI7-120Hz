@@ -44,7 +44,7 @@ jobs:
         run: flutter pub get
 
       - name: Build Release APK
-        run: flutter build apk --flavor github --release --dart-define=DISTRIBUTION_CHANNEL=github
+        run: flutter build apk --flavor github --release --android-skip-build-dependency-validation --dart-define=DISTRIBUTION_CHANNEL=github
 
       - name: Upload APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

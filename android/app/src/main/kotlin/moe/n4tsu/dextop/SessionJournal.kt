@@ -57,19 +57,39 @@ internal class SessionJournal(private val context: Context) {
             .commit()) { moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiUnableToPersistTheOriginalValueOf0"), key) }
     }
 
+    fun rememberSecure(key: String, value: String?) {
+        if (preferences.contains("secure_present_$key")) return
+        check(preferences.edit()
+            .putBoolean("secure_present_$key", value != null)
+            .putString("secure_value_$key", value.orEmpty())
+            .commit()) { moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiUnableToPersistTheOriginalValueOf0"), key) }
+    }
+
     fun restoreSystemKeys(keys: Collection<String>) {
+        restoreNamespaceKeys("system", "system", keys)
+    }
+
+    fun restoreGlobalKeys(keys: Collection<String>) {
+        restoreNamespaceKeys("global", "global", keys)
+    }
+
+    fun restoreSecureKeys(keys: Collection<String>) {
+        restoreNamespaceKeys("secure", "secure", keys)
+    }
+
+    private fun restoreNamespaceKeys(namespace: String, prefix: String, keys: Collection<String>) {
         val privilegedAccess = PrivilegedAccess("DextopSessionRecovery")
         keys.forEach { key ->
-            if (!preferences.contains("system_present_$key")) return@forEach
+            if (!preferences.contains("${prefix}_present_$key")) return@forEach
             check(privilegedAccess.isAvailable()) { NativeStrings.text("nativeShizukuUnavailable") }
-            val present = preferences.getBoolean("system_present_$key", false)
+            val present = preferences.getBoolean("${prefix}_present_$key", false)
             val result = if (present) {
                 privilegedAccess.execute(
-                    "settings", "put", "system", key,
-                    preferences.getString("system_value_$key", "").orEmpty()
+                    "settings", "put", namespace, key,
+                    preferences.getString("${prefix}_value_$key", "").orEmpty()
                 )
             } else {
-                privilegedAccess.execute("settings", "delete", "system", key)
+                privilegedAccess.execute("settings", "delete", namespace, key)
             }
             check(result.succeeded) {
                 moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiUnableToRestore01"), key, result.error.ifBlank { result.output })
@@ -78,9 +98,21 @@ internal class SessionJournal(private val context: Context) {
     }
 
     fun discardSystemKeys(keys: Collection<String>) {
+        discardNamespaceKeys("system", keys)
+    }
+
+    fun discardGlobalKeys(keys: Collection<String>) {
+        discardNamespaceKeys("global", keys)
+    }
+
+    fun discardSecureKeys(keys: Collection<String>) {
+        discardNamespaceKeys("secure", keys)
+    }
+
+    private fun discardNamespaceKeys(prefix: String, keys: Collection<String>) {
         val editor = preferences.edit()
         keys.forEach { key ->
-            editor.remove("system_present_$key").remove("system_value_$key")
+            editor.remove("${prefix}_present_$key").remove("${prefix}_value_$key")
         }
         check(editor.commit()) { moe.n4tsu.dextop.localText("uiUnableToDiscardPersistedSystemSettingSnapshots") }
     }
@@ -119,7 +151,13 @@ internal class SessionJournal(private val context: Context) {
                 }
             }
         }
-        restoreSystemKeys(listOf("min_refresh_rate", "peak_refresh_rate"))
+        runCatching {
+            restoreSystemKeys(listOf("min_refresh_rate", "peak_refresh_rate"))
+            restoreGlobalKeys(listOf("min_refresh_rate", "peak_refresh_rate"))
+            restoreSecureKeys(listOf("refresh_rate_mode"))
+        }.onFailure {
+            Log.e("DextopSessionJournal", "refresh rate restoration failed", it)
+        }
         val overlay = if (preferences.getBoolean("overlay_was_null", false)) null
             else preferences.getString("overlay_before", "")
         check(Settings.Global.putString(

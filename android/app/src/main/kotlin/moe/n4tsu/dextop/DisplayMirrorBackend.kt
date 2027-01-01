@@ -122,7 +122,7 @@ internal class DisplayMirrorBackend(
     fun clearRequestPreserving(preserveSpecs: Set<String>) {
         val current = Settings.Global.getString(resolver, DISPLAY_SPECIFICATION).orEmpty()
         val preserveQuota = preserveSpecs.associateWith { 1 }.toMutableMap()
-        val preserved = current.split(';').filter { entry ->
+        val preserved = current.split(';').filter { it.isNotBlank() }.filter { entry ->
             val remaining = preserveQuota[entry] ?: return@filter false
             if (remaining <= 0) return@filter false
             preserveQuota[entry] = remaining - 1
@@ -244,12 +244,17 @@ private class WindowManagerMirrorBackend(private val privilegedAccess: Privilege
     }.isSuccess
     override fun attach(request: MirrorAttachRequest): MirrorAttachment {
         val layer = SurfaceControl::class.java.getConstructor().newInstance()
-        val service = privilegedAccess.service("window", "android.view.IWindowManager")
-        val mirrored = Class.forName("android.view.IWindowManager")
-            .getMethod("mirrorDisplay", Int::class.javaPrimitiveType, SurfaceControl::class.java)
-            .invoke(service, request.displayId, layer) as Boolean
-        check(mirrored) { moe.n4tsu.dextop.localText("uiIWindowManagerRejectedMirror") }
-        return attachLayer(layer, request)
+        return runCatching {
+            val service = privilegedAccess.service("window", "android.view.IWindowManager")
+            val mirrored = Class.forName("android.view.IWindowManager")
+                .getMethod("mirrorDisplay", Int::class.javaPrimitiveType, SurfaceControl::class.java)
+                .invoke(service, request.displayId, layer) as Boolean
+            check(mirrored) { moe.n4tsu.dextop.localText("uiIWindowManagerRejectedMirror") }
+            attachLayer(layer, request)
+        }.getOrElse { error ->
+            layer.release()
+            throw error
+        }
     }
 }
 
@@ -262,7 +267,10 @@ private class SurfaceControlMirrorBackend : MirrorAttachBackend {
         val layer = SurfaceControl::class.java
         .getDeclaredMethod("mirrorDisplay", Int::class.javaPrimitiveType)
             .apply { isAccessible = true }.invoke(null, request.displayId) as SurfaceControl
-        return attachLayer(layer, request)
+        return runCatching { attachLayer(layer, request) }.getOrElse { error ->
+            layer.release()
+            throw error
+        }
     }
 }
 
@@ -375,7 +383,12 @@ private class VirtualDisplayMirrorBackend(
             layer.release()
             throw error
         }
-        val placement = attachLayer(layer, request)
+        val placement = runCatching { attachLayer(layer, request) }.getOrElse { error ->
+            runCatching { recording.release() }
+            surface.release()
+            layer.release()
+            throw error
+        }
         return object : MirrorAttachment {
             override fun release() {
                 runCatching { recording.release() }
@@ -815,7 +828,7 @@ private class ManagedVirtualDisplay(
     initialContentHeight: Int,
     initialContentDensity: Int
 ) : MirrorAttachment {
-    private var released = false
+    private val released = java.util.concurrent.atomic.AtomicBoolean(false)
     private var outputWidth = initialOutputWidth
     private var outputHeight = initialOutputHeight
     private var contentWidth = initialContentWidth
@@ -848,12 +861,7 @@ private class ManagedVirtualDisplay(
                 }
             }.toTypedArray()
             resize.invoke(service, *resizeArgs)
-            outputWidth = nextWidth
-            outputHeight = nextHeight
         }
-        contentWidth = request.contentWidth
-        contentHeight = request.contentHeight
-        if (densityChanged) contentDensity = request.contentDensity
         setSurface.let { operation ->
             val args = operation.parameterTypes.mapIndexed { index, type ->
                 when {
@@ -864,12 +872,16 @@ private class ManagedVirtualDisplay(
             }.toTypedArray()
             operation.invoke(service, *args)
         }
+        outputWidth = nextWidth
+        outputHeight = nextHeight
+        contentWidth = request.contentWidth
+        contentHeight = request.contentHeight
+        if (densityChanged) contentDensity = request.contentDensity
         true
     }.getOrDefault(false)
 
     override fun release() {
-        if (released) return
-        released = true
+        if (!released.compareAndSet(false, true)) return
         releaseOperation.invoke(service, callback)
     }
 }

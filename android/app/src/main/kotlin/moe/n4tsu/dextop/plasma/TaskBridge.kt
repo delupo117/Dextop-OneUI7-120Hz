@@ -66,7 +66,7 @@ internal class TaskBridge(
         } else {
             val alternate = method("getTasks") { it.parameterTypes.size >= 3 }
                 ?: error(moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiGetTasksUnavailable0"), atmInterface.methods.filter { it.name == "getTasks" }.toList()))
-            val arguments = alternate.parameterTypes.mapIndexed { index, type ->
+            val arguments: Array<Any> = alternate.parameterTypes.mapIndexed<Class<*>, Any> { index, type ->
                 when (type) {
                     Int::class.javaPrimitiveType -> if (index == 0) 64 else if (index == 3) displayId else 0
                     Boolean::class.javaPrimitiveType -> false

@@ -6866,8 +6866,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0)
             val up = KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0)
             runCatching {
-                check(inputDispatcher.send(down, targetDisplayId))
-                check(inputDispatcher.send(up, targetDisplayId))
+                check(inputDispatcher.send(down, targetDisplayId, waitForResult = true))
+                check(inputDispatcher.send(up, targetDisplayId, waitForResult = true))
             }.onFailure { Log.e(logTag, "BlackBerry back injection failed", it) }
         }
     }
@@ -11480,9 +11480,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         if (targetDisplayId < 0) return false
         return runCatching {
             val event = MotionEvent.obtain(source)
-            event.offsetLocation(cursorX - event.x, cursorY - event.y)
-            check(inputDispatcher.send(event, targetDisplayId))
-            event.recycle()
+            try {
+                event.offsetLocation(cursorX - event.x, cursorY - event.y)
+                check(inputDispatcher.send(event, targetDisplayId))
+            } finally {
+                event.recycle()
+            }
             true
         }.onFailure { Log.e(logTag, "captured mouse forwarding failed", it) }
             .getOrDefault(false)
@@ -11890,12 +11893,15 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                     arrayOf(properties), arrayOf(coordinates), 0, buttons,
                     1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0
                 )
-                runCatching {
-                    MotionEvent::class.java.getMethod("setActionButton", Int::class.javaPrimitiveType)
-                        .invoke(event, MotionEvent.BUTTON_SECONDARY)
+                try {
+                    runCatching {
+                        MotionEvent::class.java.getMethod("setActionButton", Int::class.javaPrimitiveType)
+                            .invoke(event, MotionEvent.BUTTON_SECONDARY)
+                    }
+                    check(inputDispatcher.send(event, targetDisplayId))
+                } finally {
+                    event.recycle()
                 }
-                check(inputDispatcher.send(event, targetDisplayId))
-                event.recycle()
             }
             cursorView?.pulse()
         }.onFailure { Log.e(logTag, "right click failed", it) }
@@ -12064,16 +12070,19 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         if (!routePhysicalMouseToDextop || targetDisplayId < 0 || view.width <= 0 || view.height <= 0) return false
         return runCatching {
             val event = MotionEvent.obtain(source)
-            val region = regionFor(view)
-            event.transform(Matrix().apply {
-                setScale(region.width() / view.width, region.height() / view.height)
-                postTranslate(region.left, region.top)
-            })
-            check(inputDispatcher.send(event, targetDisplayId))
+            try {
+                val region = regionFor(view)
+                event.transform(Matrix().apply {
+                    setScale(region.width() / view.width, region.height() / view.height)
+                    postTranslate(region.left, region.top)
+                })
+                check(inputDispatcher.send(event, targetDisplayId))
 
-            cursorX = event.x.coerceIn(0f, targetWidth - 1f)
-            cursorY = event.y.coerceIn(0f, targetHeight - 1f)
-            event.recycle()
+                cursorX = event.x.coerceIn(0f, targetWidth - 1f)
+                cursorY = event.y.coerceIn(0f, targetHeight - 1f)
+            } finally {
+                event.recycle()
+            }
             true
         }.onFailure { Log.e(logTag, "mouse forwarding failed", it) }
             .getOrDefault(false)
@@ -12110,8 +12119,11 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 InputDevice.SOURCE_TOUCHSCREEN,
                 0
             )
-            check(inputDispatcher.send(event, targetDisplayId))
-            event.recycle()
+            try {
+                check(inputDispatcher.send(event, targetDisplayId))
+            } finally {
+                event.recycle()
+            }
         }.onFailure { Log.e(logTag, "input injection failed", it) }
     }
 
@@ -13073,7 +13085,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             val method = windowType.methods.first {
                 it.name == "freezeDisplayRotation" && it.parameterTypes.size >= 2
             }
-            val args = method.parameterTypes.mapIndexed { index, parameter ->
+            val args: Array<Any?> = method.parameterTypes.mapIndexed<Class<*>, Any?> { index, parameter ->
                 when {
                     index == 0 -> targetDisplayId
                     index == 1 -> rotation

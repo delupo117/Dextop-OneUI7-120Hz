@@ -29,6 +29,12 @@ val releaseSigningReady = listOf(
     releaseKeystore, releaseAlias, releaseStorePassword, releaseKeyPassword
 ).all { !it.isNullOrBlank() }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
 android {
     namespace = "moe.n4tsu.cardex"
     compileSdk = 36
@@ -36,10 +42,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
     }
 
     defaultConfig {

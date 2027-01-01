@@ -158,15 +158,19 @@ internal class DeviceDiagnostics(private val context: Context) {
 
     fun metrics(inputMode: String, fps: Double): Map<String, Any> {
         val memory = ActivityManager.MemoryInfo().also {
-            context.getSystemService(ActivityManager::class.java).getMemoryInfo(it)
+            context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(it)
         }
         val battery = context.getSystemService(BatteryManager::class.java)
-        val batteryPercent = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-        val currentMicroamps = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-        val voltageMillivolts = context.registerReceiver(
-            null,
-            IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-        )?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+        val batteryPercent = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            ?.takeIf { it in 0..100 } ?: -1
+        val currentMicroamps = battery?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+            ?: Int.MIN_VALUE
+        val voltageMillivolts = runCatching {
+            context.registerReceiver(
+                null,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+            )?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+        }.getOrDefault(0)
         val powerWatts = if (currentMicroamps != Int.MIN_VALUE && voltageMillivolts > 0) {
             kotlin.math.abs(currentMicroamps.toDouble()) * voltageMillivolts / 1_000_000_000.0
         } else 0.0
@@ -175,7 +179,7 @@ internal class DeviceDiagnostics(private val context: Context) {
             "memoryMb" to ((runtime.totalMemory() - runtime.freeMemory()) / 1048576),
             "availableMemoryMb" to (memory.availMem / 1048576),
             "batteryPercent" to batteryPercent,
-            "powerWatts" to String.format("%.2f", powerWatts),
+            "powerWatts" to String.format(java.util.Locale.US, "%.2f", powerWatts),
             "cpuTemperature" to CpuTemperature.formatted(),
             "inputMode" to inputMode,
             "refreshRate" to context.display?.refreshRate?.toDouble().orEmpty(),

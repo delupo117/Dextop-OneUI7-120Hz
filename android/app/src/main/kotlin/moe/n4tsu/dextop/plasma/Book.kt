@@ -58,19 +58,97 @@ internal class BookShell(
     applicationOverlay, privateAppDisplays, autoMode = false, book = true,
 )
 
+internal object FluentTokens {
+    val MicaBase = Color(0xFF202020)
+    val SurfaceCard = Color(0xFF2B2B2B)
+    val SurfaceElevated = Color(0xFF323232)
+    val TaskbarBase = Color(0xFF1C1C1C)
+    val BorderHairline = Color(0x14FFFFFF)
+    val BorderSpecular = Color(0x33FFFFFF)
+    val AccentPrimary = Color(0xFF60CDFF)
+    val AccentBrand = Color(0xFF0078D4)
+    val TextPrimary = Color(0xFFFFFFFF)
+    val TextSecondary = Color(0xFFB3B3B3)
+    val TextDisabled = Color(0xFF717171)
+    val CloseHoverRed = Color(0xFFC42B1C)
+    val TaskbarTranslucent = Color(0xCC1C1C1C)
+    val MicaTranslucent = Color(0xD9202020)
+    val FooterTranslucent = Color(0xB31C1C1C)
+    val LiquidGlassBase = Color(0xB81E242E)
+    val LiquidGlassCard = Color(0xA62A3342)
+}
+
 internal object BookTheme {
-    fun dark(context: Context, settings: PlasmaSettings): Boolean = when (settings.colorScheme) {
-        "light" -> false
-        "dark" -> true
-        else -> context.resources.configuration.uiMode and
-            android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    fun dark(context: Context, settings: PlasmaSettings): Boolean = when (BookStore.visualThemeMode(context)) {
+        "fluent_light" -> false
+        "fluent_dark", "liquid_glass" -> true
+        else -> when (settings.colorScheme) {
+            "light" -> false
+            "dark" -> true
+            else -> context.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        }
     }
 
-    /** The device's dynamic scheme (Material You), or the baseline one before Android 12. */
-    fun scheme(context: Context, dark: Boolean): ColorScheme =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        } else if (dark) darkColorScheme() else lightColorScheme()
+    fun isLiquidGlass(context: Context): Boolean = BookStore.visualThemeMode(context) == "liquid_glass"
+
+    /** Border hairline color: crisp 8% white in Fluent, 20% specular highlight in Liquid Glass. */
+    fun borderColor(context: Context, dark: Boolean = true): Color = when {
+        isLiquidGlass(context) -> FluentTokens.BorderSpecular
+        dark -> FluentTokens.BorderHairline
+        else -> Color(0x1F000000)
+    }
+
+    /** Fluent Dark (default), Fluent Light, or preparatory Liquid Glass ColorScheme. */
+    fun scheme(context: Context, dark: Boolean): ColorScheme {
+        val accent = Color(BookStore.accentColorArgb(context))
+        val mode = BookStore.visualThemeMode(context)
+        if (mode == "liquid_glass") {
+            return darkColorScheme(
+                primary = accent,
+                onPrimary = Color(0xFF001420),
+                primaryContainer = FluentTokens.AccentBrand,
+                onPrimaryContainer = Color.White,
+                secondary = accent,
+                background = Color(0xA6141922),
+                onBackground = Color.White,
+                surface = Color(0xA6141922),
+                onSurface = Color.White,
+                surfaceContainerLow = Color(0xB31B212B),
+                surfaceContainer = FluentTokens.LiquidGlassBase,
+                surfaceContainerHigh = FluentTokens.LiquidGlassCard,
+                surfaceContainerHighest = Color(0xC2354154),
+                onSurfaceVariant = Color(0xFFD0D8E4),
+                outline = Color(0x40FFFFFF),
+                outlineVariant = FluentTokens.BorderSpecular,
+                error = FluentTokens.CloseHoverRed,
+            )
+        }
+        if (dark) {
+            return darkColorScheme(
+                primary = accent,
+                onPrimary = Color(0xFF001420),
+                primaryContainer = FluentTokens.AccentBrand,
+                onPrimaryContainer = Color.White,
+                secondary = accent,
+                background = FluentTokens.TaskbarBase,
+                onBackground = FluentTokens.TextPrimary,
+                surface = FluentTokens.TaskbarBase,
+                onSurface = FluentTokens.TextPrimary,
+                surfaceContainerLow = FluentTokens.TaskbarBase,
+                surfaceContainer = FluentTokens.MicaBase,
+                surfaceContainerHigh = FluentTokens.SurfaceCard,
+                surfaceContainerHighest = FluentTokens.SurfaceElevated,
+                onSurfaceVariant = FluentTokens.TextSecondary,
+                outline = FluentTokens.TextDisabled,
+                outlineVariant = FluentTokens.BorderHairline,
+                error = FluentTokens.CloseHoverRed,
+            )
+        }
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            dynamicLightColorScheme(context).copy(primary = accent)
+        } else lightColorScheme(primary = accent)
+    }
 
     /** The same scheme in the roles the compositor's own views (windows, menus, applets) draw with. */
     fun palette(context: Context, settings: PlasmaSettings): PlasmaPalette {
@@ -88,61 +166,31 @@ internal object BookTheme {
             accent = c.primary.toArgbInt(),
             accentText = c.onPrimary.toArgbInt(),
             negative = c.error.toArgbInt(),
-            positive = if (dark) 0xFF6DD58C.toInt() else 0xFF146C2E.toInt(),
+            positive = if (dark) 0xFF6CCB5F.toInt() else 0xFF146C2E.toInt(),
             neutral = c.tertiary.toArgbInt(),
-            panel = c.surfaceContainerHigh.toArgbInt(),
-            popup = c.surfaceContainer.toArgbInt(),
+            panel = if (dark) 0xCC1C1C1C.toInt() else c.surfaceContainerHigh.toArgbInt(),
+            popup = if (dark) 0xD9202020.toInt() else c.surfaceContainer.toArgbInt(),
             separator = c.outlineVariant.toArgbInt(),
             hover = PlasmaTheme.withAlpha(c.onSurface.toArgbInt(), 0x14),
             pressed = PlasmaTheme.withAlpha(c.primary.toArgbInt(), 0x29),
-            frameOutline = PlasmaTheme.withAlpha(c.outlineVariant.toArgbInt(), 0x80),
+            frameOutline = c.outlineVariant.toArgbInt(),
             shadow = 0x8C000000.toInt(),
         )
     }
 
     private fun Color.toArgbInt() = toArgb()
 
-    /** Deep navy with a prism of light sweeping across, after the Pixel laptop wallpaper. */
+    /** Smooth procedural Windows 11 Bloom wallpaper (delegated to Win11Icons). */
     fun wallpaper(width: Int, height: Int, dark: Boolean): Bitmap {
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        Win11Icons.loadWallpaperBitmap(BookContext.app, dark, width, height)?.let { return it }
+        val bitmap = Bitmap.createBitmap(width.coerceAtLeast(1), height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        val w = width.toFloat()
-        val h = height.toFloat()
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.shader = LinearGradient(0f, 0f, w, h,
-            if (dark) intArrayOf(0xFF0A1530.toInt(), 0xFF0B1E4A.toInt(), 0xFF02040C.toInt())
-            else intArrayOf(0xFFD7E3FF.toInt(), 0xFFAFC6FF.toInt(), 0xFFE8EDFA.toInt()),
-            floatArrayOf(0f, .45f, 1f), Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, w, h, paint)
-        // The band of light: a broad arc from the lower left to the upper right.
-        val band = Path().apply {
-            moveTo(-w * .05f, h * 1.05f)
-            cubicTo(w * .25f, h * .78f, w * .48f, h * .45f, w * .66f, -h * .05f)
-            lineTo(w * .74f, -h * .05f)
-            cubicTo(w * .58f, h * .5f, w * .36f, h * .86f, w * .08f, h * 1.05f)
-            close()
-        }
-        paint.shader = LinearGradient(w * .2f, h * .9f, w * .72f, 0f,
-            intArrayOf(0x002B6BFF, 0xCC2B6BFF.toInt(), 0xE600C2D1.toInt(), 0xE6FFE15A.toInt(), 0xE6FF7A3D.toInt(), 0xCCC04BFF.toInt(), 0x00C04BFF),
-            floatArrayOf(0f, .18f, .38f, .55f, .7f, .86f, 1f), Shader.TileMode.CLAMP)
-        paint.maskFilter = BlurMaskFilter((w * .018f).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
-        canvas.drawPath(band, paint)
-        paint.maskFilter = null
-        // A bright core along its inner edge.
-        val core = Path().apply {
-            moveTo(w * .02f, h * 1.05f)
-            cubicTo(w * .3f, h * .8f, w * .5f, h * .48f, w * .7f, -h * .05f)
-        }
-        paint.shader = null
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = w * .004f
-        paint.color = 0x99FFFFFF.toInt()
-        paint.maskFilter = BlurMaskFilter((w * .004f).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
-        canvas.drawPath(core, paint)
-        paint.maskFilter = null
-        paint.style = Paint.Style.FILL
-        paint.shader = RadialGradient(w * .7f, h * .1f, w * .45f, intArrayOf(0x33FFFFFF, 0x00FFFFFF), null, Shader.TileMode.CLAMP)
-        canvas.drawRect(0f, 0f, w, h, paint)
+        paint.shader = LinearGradient(0f, 0f, width.toFloat(), height.toFloat(),
+            if (dark) intArrayOf(0xFF070F24.toInt(), 0xFF091B42.toInt(), 0xFF040A1A.toInt())
+            else intArrayOf(0xFFCDE2FA.toInt(), 0xFFE6EFFA.toInt(), 0xFFB8D4F8.toInt()),
+            floatArrayOf(0f, .5f, 1f), Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
         return bitmap
     }
 }

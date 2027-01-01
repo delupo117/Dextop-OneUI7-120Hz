@@ -46,6 +46,10 @@ internal interface BookHost {
     fun background(work: () -> Unit)
     fun openBookSettings(page: String? = null)
     fun openWidgetGallery()
+    fun openTaskManager(tab: String? = null) {}
+    fun openFileExplorer(path: String? = null) {}
+    fun toggleStartMenu() {}
+    fun setDefaultLauncher() {}
     fun openSystemSettings(intent: Intent)
     fun closePanel()
     fun launch(packageName: String)
@@ -96,9 +100,53 @@ internal object BookStore {
     const val LIVE_ACTIVITY = "live_activity"
     const val NOTIFICATION_ICONS = "notification_icons"
     const val LAUNCHER_EXPANDED = "launcher_expanded"
+    const val TRANSPARENCY_BLUR = "transparency_blur"
+    const val TASKBAR_CENTERED = "win11_taskbar_centered"
+    const val ACCENT_COLOR_ARGB = "accent_color_argb"
+    const val GAME_FOCUS_ENABLED = "game_focus_enabled"
+    const val GAME_FOCUS_PACKAGES = "game_focus_packages"
+    /** Visual theme preset: "fluent_dark", "fluent_light", or future "liquid_glass". */
+    const val VISUAL_THEME_MODE = "win11_visual_theme_mode"
 
-    val appearanceFlags = mapOf(ALWAYS_SHOW_TASKBAR to true, DESKTOP_ICONS to true,
-        LIVE_ACTIVITY to true, NOTIFICATION_ICONS to true, LAUNCHER_EXPANDED to false)
+    val DEFAULT_GAME_FOCUS_PACKAGES = setOf(
+        "io.github.jqssun.helium",
+        "com.ultimatum.browser",
+        "com.boosteroid.streaming",
+        "com.brave.browser",
+        "com.android.chrome",
+        "org.mozilla.firefox",
+    )
+
+    fun accentColorArgb(context: Context): Int =
+        prefs(context).getInt(ACCENT_COLOR_ARGB, 0xFF60CDFF.toInt())
+
+    fun setAccentColorArgb(context: Context, argb: Int) =
+        prefs(context).edit().putInt(ACCENT_COLOR_ARGB, argb).apply()
+
+    fun visualThemeMode(context: Context): String =
+        prefs(context).getString(VISUAL_THEME_MODE, "fluent_dark") ?: "fluent_dark"
+
+    fun setVisualThemeMode(context: Context, mode: String) =
+        prefs(context).edit().putString(VISUAL_THEME_MODE, mode).apply()
+
+    fun gameFocusPackages(context: Context): Set<String> {
+        val stored = prefs(context).getStringSet(GAME_FOCUS_PACKAGES, null)
+        return stored?.toSet() ?: DEFAULT_GAME_FOCUS_PACKAGES
+    }
+
+    fun setGameFocusPackages(context: Context, packages: Set<String>) =
+        prefs(context).edit().putStringSet(GAME_FOCUS_PACKAGES, packages).apply()
+
+    val appearanceFlags = mapOf(
+        ALWAYS_SHOW_TASKBAR to true,
+        DESKTOP_ICONS to true,
+        LIVE_ACTIVITY to true,
+        NOTIFICATION_ICONS to true,
+        LAUNCHER_EXPANDED to false,
+        TRANSPARENCY_BLUR to true,
+        TASKBAR_CENTERED to true,
+        GAME_FOCUS_ENABLED to true,
+    )
     fun appearance(context: Context): Map<String, Any> = appearanceFlags.mapValues { (key, default) ->
         flag(context, key, default)
     } + ("display_scale" to displayScale(context))

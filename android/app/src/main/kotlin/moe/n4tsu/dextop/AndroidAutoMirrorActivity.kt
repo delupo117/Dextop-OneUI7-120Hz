@@ -1337,8 +1337,11 @@ internal class AndroidAutoMirrorController(
                     .invoke(mouseEvent, MotionEvent.BUTTON_PRIMARY)
             }
         }
-        inputDispatcher.send(mouseEvent, sourceDisplayId)
-        mouseEvent.recycle()
+        try {
+            inputDispatcher.send(mouseEvent, sourceDisplayId)
+        } finally {
+            mouseEvent.recycle()
+        }
     }
 
     private fun resolveSourceDisplay(): Display? {

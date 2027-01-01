@@ -29,6 +29,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -36,6 +37,13 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -227,6 +235,9 @@ internal class BookUi(
     var openPanel by mutableStateOf<String?>(null)
     private var dnd by mutableStateOf(false)
     private var alwaysShowTaskbar by mutableStateOf(BookStore.flag(context, BookStore.ALWAYS_SHOW_TASKBAR, true))
+    private var transparencyBlur by mutableStateOf(BookStore.flag(context, BookStore.TRANSPARENCY_BLUR, true))
+    private var taskbarCentered by mutableStateOf(BookStore.flag(context, BookStore.TASKBAR_CENTERED, true))
+    private var gameFocusOn by mutableStateOf(false)
     private var desktopIcons by mutableStateOf(BookStore.flag(context, BookStore.DESKTOP_ICONS, true))
     private var liveActivity by mutableStateOf(BookStore.flag(context, BookStore.LIVE_ACTIVITY, true))
     private var notificationIcons by mutableStateOf(BookStore.flag(context, BookStore.NOTIFICATION_ICONS, true))
@@ -249,17 +260,25 @@ internal class BookUi(
     private val bookWindows = mutableStateListOf<BookWindow>()
     private var tooltip by mutableStateOf<Pair<String, RectF>?>(null)
     private var volume by mutableStateOf<Pair<Float, Boolean>?>(null)
-    val panels = BookPanels(context, host)
+    /** Haze blur source attached ONLY to the static wallpaper/desktop layer — never over SurfaceView/games. */
+    private val hazeState = HazeState()
+    val panels = BookPanels(context, host).also {
+        it.hazeState = hazeState
+        it.blurEnabled = transparencyBlur && !gameFocusOn
+    }
     val appWidgets = BookAppWidgets(context, displayId, chrome::log)
     private val settingsContent = BookSettingsContent(context, host, appWidgets, { removeWidget(it) }, { chrome.installedContainer() != null })
+    private val explorerContent = Win11FileExplorerContent(context, host)
+    private val taskManagerContent = Win11TaskManagerContent(context, host)
     private val picker = BookWidgetPicker(appWidgets, add = { addWidget(it, null) }, drag = { item, onTap ->
         Modifier.bookDrag(item = { item }, onTap = onTap, onMenu = null, holdFirst = false, initialPass = false,
             grab = { local -> Offset(local.x, local.y) })
     })
 
-    val topInset: Int get() = (TOP_BAR.value * density).toInt()
-    /** The taskbar's height, kept free for windows unless it hides on its own. */
-    val bottomInset: Int get() = if (alwaysShowTaskbar) dockHeight else 0
+    /** Win11 uses a single bottom taskbar (no top status bar). */
+    val topInset: Int get() = 0
+    /** The taskbar's height, kept free for windows unless auto-hidden or in Game Focus mode. */
+    val bottomInset: Int get() = if (alwaysShowTaskbar && !gameFocusOn) dockHeight else 0
     private val dockHeight: Int get() = (DOCK.value * density).toInt()
 
     private var statusBar: View? = null
@@ -285,14 +304,16 @@ internal class BookUi(
         root.setViewTreeViewModelStoreOwner(owner)
         chrome.grantWidgetBinding()
         appWidgets.start()
-        // Shortcuts and widgets sit on the wallpaper, under the windows.
+        // Shortcuts and widgets sit on the wallpaper, under the windows. Haze captures ONLY this static layer.
         desktop = compose { Desktop() }.also { root.addView(it, desktopIndex, FrameLayout.LayoutParams(-1, -1)) }
         // Book's own windows sit just above the application windows.
         windowLayer = compose { BookWindows() }.also {
             root.addView(it, root.indexOfChild(windowsLayerView) + 1, FrameLayout.LayoutParams(-1, -1))
         }
+        // Win11 single-taskbar mode hides the legacy top statusBar.
         statusBar = compose { StatusBar() }.also {
-            root.addView(it, FrameLayout.LayoutParams(-1, topInset, android.view.Gravity.TOP or android.view.Gravity.START))
+            it.visibility = View.GONE
+            root.addView(it, FrameLayout.LayoutParams(-1, 0, android.view.Gravity.TOP or android.view.Gravity.START))
         }
         // The taskbar spans its screen; the holder is that screen's width.
         dockHolder = FrameLayout(context).also { holder ->
@@ -362,12 +383,29 @@ internal class BookUi(
         shown = value
     }
 
+    /** Game Focus Mode: hides the taskbar (bottomInset = 0) and disables blur for zero compositor overhead. */
+    fun setGameFocusActive(active: Boolean) {
+        if (gameFocusOn == active) return
+        gameFocusOn = active
+        panels.blurEnabled = transparencyBlur && !gameFocusOn
+        onInsetsChanged?.invoke()
+    }
+
+    /** Toggles the Win11 Start Menu (called by BookHost.toggleStartMenu and Win key solo). */
+    fun toggleLauncher() {
+        panel.onLauncherClicked(launcherRect ?: RectF())
+    }
+
     fun iconRect(packageName: String): RectF? = iconRects[packageName]?.let(::RectF)
     fun launcherRect(): RectF? = launcherRect?.let(::RectF)
 
     private fun reloadStore() {
         val wasAlways = alwaysShowTaskbar
         alwaysShowTaskbar = BookStore.flag(context, BookStore.ALWAYS_SHOW_TASKBAR, true)
+        transparencyBlur = BookStore.flag(context, BookStore.TRANSPARENCY_BLUR, true)
+        taskbarCentered = BookStore.flag(context, BookStore.TASKBAR_CENTERED, true)
+        panels.blurEnabled = transparencyBlur && !gameFocusOn
+        recolor()
         desktopIcons = BookStore.flag(context, BookStore.DESKTOP_ICONS, true)
         liveActivity = BookStore.flag(context, BookStore.LIVE_ACTIVITY, true)
         notificationIcons = BookStore.flag(context, BookStore.NOTIFICATION_ICONS, true)
@@ -731,51 +769,250 @@ internal class BookUi(
     private fun Dock() {
         if (!shown) return
         val colors = MaterialTheme.colorScheme
-        val hidden = !alwaysShowTaskbar && dockCovered && !dockRevealed && !launcherOpen && openPanel != "taskbar" && drag == null
+        val hidden = gameFocusOn || (!alwaysShowTaskbar && dockCovered && !dockRevealed && !launcherOpen && openPanel != "taskbar" && drag == null)
         val offset by animateDpAsState(if (hidden) DOCK + 8.dp else 0.dp, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "dock")
         var bar = RectF()
         val pinTarget = drag?.let { it.item is BookDragItem.App || it.item is BookDragItem.Shortcut } == true &&
             dockRect.contains(drag!!.x, drag!!.y)
-        Box(
-            Modifier.fillMaxWidth().height(DOCK).offset { IntOffset(0, offset.roundToPx()) }
-                .background(if (pinTarget) colors.primaryContainer else colors.surfaceContainer.copy(alpha = .94f))
-                .onScreen { bar = it; dockRect = it }
-                .pointerButtons(onHover = { inside ->
-                    handler.removeCallbacks(hideDock)
-                    if (!inside && dockRevealed) handler.postDelayed(hideDock, 700L)
-                })
-                .pointerInput(Unit) {
-                    // The bar's own menu: a right click or a long press on the bar itself (the
-                    // icons take theirs first and consume the press).
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = true)
-                        val x = bar.left + down.position.x
-                        if (currentEvent.buttons.isSecondaryPressed) {
-                            chrome.openBookPanel("taskbar", RectF(x - 1, bar.top, x + 1, bar.top))
-                            return@awaitEachGesture
-                        }
-                        val released = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                            while (awaitPointerEvent().changes.any { it.pressed }) Unit
-                            true
-                        }
-                        if (released == null) chrome.openBookPanel("taskbar", RectF(x - 1, bar.top, x + 1, bar.top))
+        val useBlur = transparencyBlur && !gameFocusOn
+        val baseBg = if (pinTarget) colors.primaryContainer.copy(alpha = 0.72f)
+            else if (useBlur) colors.surface.copy(alpha = 0.78f)
+            else colors.surface.copy(alpha = 0.96f)
+        val barMod = Modifier.fillMaxWidth().height(DOCK).offset { IntOffset(0, offset.roundToPx()) }
+            .let { m ->
+                if (useBlur) {
+                    m.hazeEffect(
+                        state = hazeState,
+                        style = HazeStyle(
+                            backgroundColor = colors.surface,
+                            tint = HazeTint(baseBg),
+                            blurRadius = 24.dp,
+                        ),
+                    )
+                } else m.background(baseBg)
+            }
+            .onScreen { bar = it; dockRect = it }
+            .pointerButtons(onHover = { inside ->
+                handler.removeCallbacks(hideDock)
+                if (!inside && dockRevealed) handler.postDelayed(hideDock, 700L)
+            })
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    val x = bar.left + down.position.x
+                    if (currentEvent.buttons.isSecondaryPressed) {
+                        chrome.openBookPanel("taskbar", RectF(x - 1, bar.top, x + 1, bar.top))
+                        return@awaitEachGesture
                     }
-                },
+                    val released = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        while (awaitPointerEvent().changes.any { it.pressed }) Unit
+                        true
+                    }
+                    if (released == null) chrome.openBookPanel("taskbar", RectF(x - 1, bar.top, x + 1, bar.top))
+                }
+            }
+        Box(barMod) {
+            // Top 1.dp hairline separator matching Win11 taskbar edge.
+            Box(Modifier.fillMaxWidth().height(1.dp).align(Alignment.TopCenter).background(colors.outlineVariant))
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // LEFT: Widgets button
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    Win11TaskbarIconButton(
+                        iconName = "widgets",
+                        tooltipLabel = tr("uiWidgets"),
+                        active = bookWindows.any { it.kind == "widgets" && !it.minimized },
+                        onClick = { host.openWidgetGallery() },
+                    )
+                }
+
+                // CENTER (or LEFT when taskbarCentered == false)
+                Row(
+                    Modifier.let { if (taskbarCentered) it else it.weight(2f) },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    LauncherButton()
+                    // Search pill
+                    var searchHovered by remember { mutableStateOf(false) }
+                    Row(
+                        Modifier.height(34.dp).widthIn(min = 128.dp, max = 188.dp)
+                            .clip(CircleShape)
+                            .background(if (searchHovered) colors.surfaceContainerHighest else colors.surfaceContainerHigh.copy(alpha = 0.85f))
+                            .border(1.dp, colors.outlineVariant, CircleShape)
+                            .pointerButtons(onHover = { searchHovered = it })
+                            .clickable { panel.onLauncherClicked(launcherRect ?: RectF()) }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Sym("search", colors.onSurfaceVariant, 16.dp)
+                        Text("Search", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            color = colors.onSurfaceVariant, maxLines = 1, modifier = Modifier.weight(1f))
+                    }
+                    // Built-in Win11 pinned quick apps
+                    Win11TaskbarIconButton(
+                        iconName = "explorer",
+                        tooltipLabel = "File Explorer",
+                        active = bookWindows.any { it.kind == "explorer" && !it.minimized },
+                        running = bookWindows.any { it.kind == "explorer" },
+                        onClick = { host.openFileExplorer() },
+                    )
+                    Win11TaskbarIconButton(
+                        iconName = "task_manager",
+                        tooltipLabel = "Task Manager",
+                        active = bookWindows.any { it.kind == "taskmgr" && !it.minimized },
+                        running = bookWindows.any { it.kind == "taskmgr" },
+                        onClick = { host.openTaskManager() },
+                    )
+                    Win11TaskbarIconButton(
+                        iconName = "settings",
+                        tooltipLabel = "Settings",
+                        active = bookWindows.any { it.kind == "settings" && !it.minimized },
+                        running = bookWindows.any { it.kind == "settings" },
+                        onClick = { host.openBookSettings() },
+                    )
+                    val pinned = tasks.filter { it.pinned }
+                    val others = tasks.filter { !it.pinned }
+                    pinned.forEach { entry -> DockItem(entry) }
+                    if (others.isNotEmpty()) {
+                        Box(Modifier.height(20.dp).width(1.dp).padding(vertical = 2.dp).background(colors.outlineVariant))
+                        others.forEach { entry -> DockItem(entry) }
+                    }
+                    if (bookWindows.any { it.kind !in setOf("explorer", "taskmgr", "settings", "widgets") }) {
+                        DockBookWindows()
+                    }
+                }
+
+                // RIGHT: Win11 System Tray (^, net, vol, batt, 2-line clock/date, bell)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    Win11SystemTray()
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun Win11TaskbarIconButton(
+        iconName: String,
+        tooltipLabel: String,
+        active: Boolean = false,
+        running: Boolean = false,
+        onClick: () -> Unit,
+    ) {
+        val colors = MaterialTheme.colorScheme
+        var hovered by remember { mutableStateOf(false) }
+        var anchor = RectF()
+        val indicator by animateDpAsState(when {
+            active -> 16.dp
+            running -> 6.dp
+            else -> 0.dp
+        }, MaterialTheme.motionScheme.fastSpatialSpec(), label = "w11-ind")
+        Box(
+            Modifier.size(width = 40.dp, height = 40.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(when {
+                    active -> colors.onSurface.copy(alpha = 0.12f)
+                    hovered -> colors.onSurface.copy(alpha = 0.08f)
+                    else -> Color.Transparent
+                })
+                .onScreen { anchor = it }
+                .pointerButtons(onHover = { inside ->
+                    hovered = inside
+                    if (inside) showTooltip(tooltipLabel, anchor) else hideTooltip()
+                })
+                .clickable { hideTooltip(); onClick() },
             contentAlignment = Alignment.Center,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                LauncherButton()
-                VerticalDivider(Modifier.height(24.dp).padding(horizontal = 8.dp), color = colors.outlineVariant)
-                val pinned = tasks.filter { it.pinned }
-                val others = tasks.filter { !it.pinned }
-                pinned.forEach { entry -> DockItem(entry) }
-                if (pinned.isNotEmpty() && others.isNotEmpty()) {
-                    VerticalDivider(Modifier.height(24.dp).padding(horizontal = 8.dp), color = colors.outlineVariant)
+            Win11Icons.Icon(iconName, size = 24.dp)
+            if (indicator > 0.dp) {
+                Box(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp)
+                        .height(3.dp).width(indicator).clip(CircleShape)
+                        .background(if (active) colors.primary else colors.onSurfaceVariant)
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun Win11SystemTray() {
+        val colors = MaterialTheme.colorScheme
+        var qsAnchor = RectF()
+        var clockAnchor = RectF()
+        var notifAnchor = RectF()
+        var hoveredGroup by remember { mutableStateOf<String?>(null) }
+        val now = remember(tray) { java.util.Date() }
+        val timeText = remember(now) { DateFormat.getTimeFormat(context).format(now) }
+        val dateText = remember(now) {
+            java.text.SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(now)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            // Chevron ^ (opens quick settings / overflow)
+            Box(
+                Modifier.size(width = 24.dp, height = 36.dp).clip(RoundedCornerShape(6.dp))
+                    .clickable { chrome.openBookPanel("quick", qsAnchor) },
+                contentAlignment = Alignment.Center,
+            ) { Sym("expand_less", colors.onSurfaceVariant, 16.dp) }
+
+            // Network + Volume + Battery group
+            Row(
+                Modifier.height(36.dp).clip(RoundedCornerShape(6.dp))
+                    .background(if (openPanel == "quick" || hoveredGroup == "quick") colors.onSurface.copy(alpha = 0.08f) else Color.Transparent)
+                    .onScreen { qsAnchor = it }
+                    .pointerButtons(onHover = { inside -> hoveredGroup = if (inside) "quick" else null })
+                    .clickable { chrome.openBookPanel("quick", qsAnchor) }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val netSym = when {
+                    tray.wifiConnected -> wifiSymbol(tray.networkLevel)
+                    tray.cellularVisible -> "signal_cellular_alt"
+                    tray.networkConnected -> "wifi"
+                    else -> "wifi_off"
                 }
-                others.forEach { entry -> DockItem(entry) }
-                if (bookWindows.isNotEmpty()) {
-                    if (tasks.isNotEmpty()) VerticalDivider(Modifier.height(24.dp).padding(horizontal = 8.dp), color = colors.outlineVariant)
-                    DockBookWindows()
+                Sym(netSym, colors.onSurface, 16.dp)
+                Sym(if (tray.muted || tray.volume <= 0f) "volume_off" else "volume_up", colors.onSurface, 16.dp)
+                if (tray.battery >= 0) {
+                    Sym(if (tray.charging) "battery_charging_full" else "battery_full", colors.onSurface, 16.dp)
+                }
+            }
+
+            // 2-line Clock & Date
+            Column(
+                Modifier.height(36.dp).clip(RoundedCornerShape(6.dp))
+                    .background(if (openPanel == "clock" || hoveredGroup == "clock") colors.onSurface.copy(alpha = 0.08f) else Color.Transparent)
+                    .onScreen { clockAnchor = it }
+                    .pointerButtons(onHover = { inside -> hoveredGroup = if (inside) "clock" else null })
+                    .clickable { chrome.openBookPanel("clock", clockAnchor) }
+                    .padding(horizontal = 8.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(timeText, style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium),
+                    color = colors.onSurface, maxLines = 1)
+                Text(dateText, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                    color = colors.onSurfaceVariant, maxLines = 1)
+            }
+
+            // Notification Bell
+            Box(
+                Modifier.size(width = 32.dp, height = 36.dp).clip(RoundedCornerShape(6.dp))
+                    .background(if (openPanel == "notifications" || hoveredGroup == "notif") colors.onSurface.copy(alpha = 0.08f) else Color.Transparent)
+                    .onScreen { notifAnchor = it }
+                    .pointerButtons(onHover = { inside -> hoveredGroup = if (inside) "notif" else null })
+                    .clickable { chrome.openBookPanel("notifications", notifAnchor) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Sym(if (dnd) "notifications_off" else "notifications", colors.onSurface, 16.dp)
+                if (notifications.isNotEmpty() && !dnd) {
+                    Box(
+                        Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp)
+                            .size(6.dp).clip(CircleShape).background(colors.primary)
+                    )
                 }
             }
         }
@@ -784,24 +1021,18 @@ internal class BookUi(
     @Composable
     private fun LauncherButton() {
         val colors = MaterialTheme.colorScheme
-        val shape = if (launcherOpen) MaterialShapes.Cookie9Sided.toShape() else CircleShape
-        val scale by animateFloatAsState(if (launcherOpen) 1.08f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "launcher")
+        val scale by animateFloatAsState(if (launcherOpen) 0.92f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "launcher")
         var anchor = RectF()
         var hovered by remember { mutableStateOf(false) }
         Box(
-            Modifier.size(44.dp).scale(scale).clip(shape)
-                .background(if (launcherOpen) colors.primary else if (hovered) colors.onSurface.copy(alpha = .1f) else Color.Transparent)
+            Modifier.size(40.dp).scale(scale).clip(RoundedCornerShape(6.dp))
+                .background(if (launcherOpen || hovered) colors.onSurface.copy(alpha = if (launcherOpen) .14f else .08f) else Color.Transparent)
                 .onScreen { anchor = it; launcherRect = it }
                 .pointerButtons(onHover = { hovered = it })
                 .clickable { panel.onLauncherClicked(anchor) },
             contentAlignment = Alignment.Center,
         ) {
-            val tint = if (launcherOpen) colors.onPrimary else colors.onSurface
-            Box(Modifier.size(26.dp)) {
-                Sym("apps", tint, 22.dp)
-                Sym("search", tint, 14.dp, modifier = Modifier.align(Alignment.BottomEnd).background(
-                    if (launcherOpen) colors.primary else colors.surfaceContainer, CircleShape))
-            }
+            Win11Icons.Icon("start", size = 24.dp)
         }
     }
 
@@ -816,28 +1047,33 @@ internal class BookUi(
             running -> 6.dp
             else -> 0.dp
         }, MaterialTheme.motionScheme.fastSpatialSpec(), label = "indicator")
-        val lift by animateFloatAsState(if (hovered) 1.08f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "lift")
-        Column(Modifier.padding(horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                Modifier.size(44.dp).clip(RoundedCornerShape(14.dp))
-                    .background(if (hovered || entry.active) colors.onSurface.copy(alpha = if (entry.active) .12f else .08f) else Color.Transparent)
-                    .onScreen { anchor = it; iconRects[entry.packageName] = it }
-                    .pointerButtons(
-                        onSecondary = { hideTooltip(); panel.onTaskContextMenu(entry, anchor) },
-                        onTertiary = { panel.onTaskMiddleClicked(entry) },
-                        onHover = { inside ->
-                            hovered = inside
-                            if (inside) showTooltip(entry.label, anchor) else hideTooltip()
-                        },
-                    )
-                    .combinedClickable(
-                        onLongClick = { hideTooltip(); panel.onTaskContextMenu(entry, anchor) },
-                        onClick = { hideTooltip(); panel.onTaskClicked(entry, anchor) },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) { DrawableIcon(entry.icon, 34.dp, if (running || entry.pinned) 255 else 160, Modifier.scale(lift)) }
-            Box(Modifier.padding(top = 2.dp).height(3.dp).width(indicator).clip(CircleShape)
-                .background(if (entry.active) colors.primary else colors.onSurfaceVariant))
+        val lift by animateFloatAsState(if (hovered) 1.06f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "lift")
+        Box(
+            Modifier.size(40.dp).clip(RoundedCornerShape(6.dp))
+                .background(if (hovered || entry.active) colors.onSurface.copy(alpha = if (entry.active) .12f else .08f) else Color.Transparent)
+                .onScreen { anchor = it; iconRects[entry.packageName] = it }
+                .pointerButtons(
+                    onSecondary = { hideTooltip(); panel.onTaskContextMenu(entry, anchor) },
+                    onTertiary = { panel.onTaskMiddleClicked(entry) },
+                    onHover = { inside ->
+                        hovered = inside
+                        if (inside) showTooltip(entry.label, anchor) else hideTooltip()
+                    },
+                )
+                .combinedClickable(
+                    onLongClick = { hideTooltip(); panel.onTaskContextMenu(entry, anchor) },
+                    onClick = { hideTooltip(); panel.onTaskClicked(entry, anchor) },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            DrawableIcon(entry.icon, 26.dp, if (running || entry.pinned) 255 else 160, Modifier.scale(lift))
+            if (indicator > 0.dp) {
+                Box(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp)
+                        .height(3.dp).width(indicator).clip(CircleShape)
+                        .background(if (entry.active) colors.primary else colors.onSurfaceVariant)
+                )
+            }
         }
     }
     // endregion
@@ -848,10 +1084,11 @@ internal class BookUi(
     private fun Launcher() {
         val colors = MaterialTheme.colorScheme
         var query by remember { mutableStateOf("") }
-        var expanded by remember { mutableStateOf(BookStore.flag(context, BookStore.LAUNCHER_EXPANDED, false)) }
+        var ascending by remember { mutableStateOf(true) }
         val gridState = rememberLazyGridState()
-        val apps = remember(query) {
-            if (query.isBlank()) launcher.apps().sortedBy { it.label.lowercase() } else PlasmaSearch.apps(launcher, query)
+        val apps = remember(query, ascending) {
+            val base = if (query.isBlank()) launcher.apps() else PlasmaSearch.apps(launcher, query)
+            if (ascending) base.sortedBy { it.label.lowercase() } else base.sortedByDescending { it.label.lowercase() }
         }
         fun open(app: PlasmaApp) {
             launcher.dismissPopup()
@@ -860,60 +1097,196 @@ internal class BookUi(
         val d = drag
         val away = d != null && !launcherBounds.contains(d.x, d.y)
         val fade by animateFloatAsState(if (away) 0f else 1f, label = "launcher-fade")
-        // The popup spans the screen; the launcher sits centred in it, expanded or not.
+        val useBlur = transparencyBlur && !gameFocusOn
+        val startShape = RoundedCornerShape(12.dp)
+        val bg = if (useBlur) colors.surfaceContainer.copy(alpha = 0.84f) else colors.surfaceContainer.copy(alpha = 0.97f)
         BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-        val availableWidth = (maxWidth - PANEL_SHADOW * 2).coerceAtLeast(0.dp)
-        val targetWidth = if (expanded) minOf(820.dp, availableWidth)
-            else minOf(470.dp, availableWidth * .82f)
-        val launcherWidth by animateDpAsState(targetWidth,
-            MaterialTheme.motionScheme.defaultSpatialSpec(), label = "launcher-width")
-        Box(Modifier.padding(PANEL_SHADOW).alpha(fade)) {
-            Surface(
-                onClick = {},
-                modifier = Modifier.width(launcherWidth).height(launcherHeightDp.dp - PANEL_SHADOW * 2)
-                    .onScreen { launcherBounds = it },
-                shape = RoundedCornerShape(28.dp),
-                color = colors.surfaceContainer,
-            ) {
-                Column(Modifier.fillMaxSize().padding(20.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            shape = CircleShape,
-                            placeholder = { Text(tr("uiSearchAppsFromYourPhone")) },
-                            leadingIcon = { Sym("search", colors.onSurfaceVariant, 22.dp) },
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                            keyboardActions = KeyboardActions(onGo = { apps.firstOrNull()?.let(::open) }),
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = colors.surfaceContainerHighest,
-                                unfocusedContainerColor = colors.surfaceContainerHighest,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                            ),
-                        )
-                        BookIconButton(if (expanded) "expand_more" else "expand_less", {
-                            expanded = !expanded
-                            BookStore.setFlag(context, BookStore.LAUNCHER_EXPANDED, expanded)
-                        }, size = 48.dp,
-                            container = colors.primaryContainer, tint = colors.onPrimaryContainer)
-                    }
-                    if (apps.isEmpty()) {
-                        Text(tr("uiNoMatchingApps"), color = colors.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(24.dp))
-                    }
-                    // Recreate gesture handlers when the layout changes, retaining the scroll
-                    // position. A press from the old cell layout must not survive the toggle.
-                    key(expanded) {
-                        LazyVerticalGrid(GridCells.Adaptive(100.dp), Modifier.fillMaxWidth().weight(1f).padding(top = 12.dp), state = gridState) {
-                            items(apps, key = { it.packageName }) { app -> AppCell(app) { open(app) } }
+            val availableWidth = (maxWidth - PANEL_SHADOW * 2).coerceAtLeast(0.dp)
+            val launcherWidth = minOf(640.dp, availableWidth)
+            val launcherHeight = minOf(620.dp, (launcherHeightDp.dp - PANEL_SHADOW * 2).coerceAtLeast(360.dp))
+            Box(Modifier.padding(PANEL_SHADOW).alpha(fade)) {
+                Surface(
+                    onClick = {},
+                    modifier = Modifier.width(launcherWidth).height(launcherHeight)
+                        .onScreen { launcherBounds = it }
+                        .let { m ->
+                            if (useBlur) {
+                                m.clip(startShape).hazeEffect(
+                                    state = hazeState,
+                                    style = HazeStyle(
+                                        backgroundColor = colors.surfaceContainer,
+                                        tint = HazeTint(bg),
+                                        blurRadius = 28.dp,
+                                    ),
+                                )
+                            } else m
+                        },
+                    shape = startShape,
+                    color = if (useBlur) Color.Transparent else bg,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    shadowElevation = 18.dp,
+                ) {
+                    Column(Modifier.fillMaxSize()) {
+                        Column(Modifier.weight(1f).padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 12.dp)) {
+                            // Top pill search bar
+                            TextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                modifier = Modifier.fillMaxWidth().height(46.dp)
+                                    .border(1.dp, colors.outlineVariant, CircleShape),
+                                singleLine = true,
+                                shape = CircleShape,
+                                placeholder = {
+                                    Text("Type here to search", style = MaterialTheme.typography.bodyMedium,
+                                        color = colors.onSurfaceVariant)
+                                },
+                                leadingIcon = { Sym("search", colors.onSurfaceVariant, 18.dp) },
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                                keyboardActions = KeyboardActions(onGo = { apps.firstOrNull()?.let(::open) }),
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = colors.surfaceContainerHigh,
+                                    unfocusedContainerColor = colors.surfaceContainerHigh,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                ),
+                            )
+
+                            // Section header: Apps + sort toggle
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Apps", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.onSurface, modifier = Modifier.weight(1f))
+                                Row(
+                                    Modifier.clip(RoundedCornerShape(6.dp))
+                                        .background(colors.surfaceContainerHigh)
+                                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(6.dp))
+                                        .clickable { ascending = !ascending }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Sym("swap_vert", colors.onSurfaceVariant, 16.dp)
+                                    Text(if (ascending) "A–Z" else "Z–A",
+                                        style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                                }
+                            }
+
+                            if (apps.isEmpty()) {
+                                Text(tr("uiNoMatchingApps"), color = colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(20.dp))
+                            }
+                            LazyVerticalGrid(
+                                GridCells.Fixed(6),
+                                Modifier.fillMaxWidth().weight(1f),
+                                state = gridState,
+                            ) {
+                                items(apps, key = { it.packageName }) { app -> AppCell(app) { open(app) } }
+                            }
+
+                            // Recommended section
+                            if (query.isBlank()) {
+                                Text("Recommended",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.onSurface,
+                                    modifier = Modifier.padding(top = 12.dp, bottom = 8.dp))
+                                val browserPkg = remember {
+                                    BookStore.DEFAULT_GAME_FOCUS_PACKAGES.firstOrNull { pkg ->
+                                        launcher.apps().any { it.packageName == pkg }
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    RecommendedTile("explorer", "File Explorer", "Local & Linux files", Modifier.weight(1f)) {
+                                        launcher.dismissPopup(); host.openFileExplorer()
+                                    }
+                                    RecommendedTile("task_manager", "Task Manager", "CPU, RAM & 120Hz", Modifier.weight(1f)) {
+                                        launcher.dismissPopup(); host.openTaskManager()
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    RecommendedTile("settings", "Settings", "Personalize & Blur", Modifier.weight(1f)) {
+                                        launcher.dismissPopup(); host.openBookSettings()
+                                    }
+                                    RecommendedTile(
+                                        "this_pc",
+                                        if (browserPkg != null) "Game Browser" else "This PC",
+                                        if (browserPkg != null) "Launch Focus Mode" else "Open Home folder",
+                                        Modifier.weight(1f),
+                                    ) {
+                                        launcher.dismissPopup()
+                                        if (browserPkg != null) launcher.launch(browserPkg) else host.openFileExplorer()
+                                    }
+                                }
+                            }
+                        }
+
+                        // Footer bar (#1C1C1C): This PC user + Power button
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.outlineVariant))
+                        Row(
+                            Modifier.fillMaxWidth().height(54.dp)
+                                .background(colors.surface.copy(alpha = if (useBlur) 0.72f else 0.94f))
+                                .padding(horizontal = 24.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                Modifier.clip(RoundedCornerShape(6.dp))
+                                    .clickable { launcher.dismissPopup(); host.openBookSettings() }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(Modifier.size(28.dp).clip(CircleShape).background(colors.surfaceContainerHighest),
+                                    contentAlignment = Alignment.Center) {
+                                    Sym("person", colors.onSurface, 18.dp)
+                                }
+                                Text("This PC", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                    color = colors.onSurface)
+                            }
+                            Spacer(Modifier.weight(1f))
+                            var powerAnchor = RectF()
+                            Box(
+                                Modifier.size(36.dp).clip(RoundedCornerShape(6.dp))
+                                    .onScreen { powerAnchor = it }
+                                    .clickable { launcher.dismissPopup(); chrome.openBookPanel("quick", powerAnchor) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Win11Icons.Icon("power", size = 18.dp)
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    @Composable
+    private fun RecommendedTile(
+        iconName: String,
+        title: String,
+        subtitle: String,
+        modifier: Modifier = Modifier,
+        onClick: () -> Unit,
+    ) {
+        val colors = MaterialTheme.colorScheme
+        var hovered by remember { mutableStateOf(false) }
+        Row(
+            modifier.height(48.dp).clip(RoundedCornerShape(6.dp))
+                .background(if (hovered) colors.onSurface.copy(alpha = 0.09f) else Color.Transparent)
+                .pointerButtons(onHover = { hovered = it })
+                .clickable(onClick = onClick)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Win11Icons.Icon(iconName, size = 26.dp)
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                    color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 
@@ -940,18 +1313,20 @@ internal class BookUi(
         val colors = MaterialTheme.colorScheme
         val dragged = (drag?.item as? BookDragItem.App)?.app?.packageName == app.packageName
         Column(
-            Modifier.padding(4.dp).clip(RoundedCornerShape(20.dp))
+            Modifier.padding(2.dp).clip(RoundedCornerShape(6.dp))
                 .background(if (hovered) colors.onSurface.copy(alpha = .08f) else Color.Transparent)
                 .alpha(if (dragged) .35f else 1f)
                 .pointerButtons(onHover = { hovered = it })
                 .bookDrag(item = { BookDragItem.App(app) }, onTap = open, onMenu = { x, y -> appMenu(app, x, y) },
                     holdFirst = false, initialPass = false, grab = { appGrab() })
-                .padding(vertical = 10.dp, horizontal = 4.dp),
+                .padding(vertical = 8.dp, horizontal = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            DrawableIcon(app.icon, 52.dp)
-            Text(app.label, style = MaterialTheme.typography.labelLarge, color = colors.onSurface, maxLines = 2,
-                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            DrawableIcon(app.icon, 36.dp)
+            Text(app.label, style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                color = colors.onSurface, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
         }
     }
     // endregion
@@ -1025,15 +1400,33 @@ internal class BookUi(
                     colors.onPrimaryContainer.toArgb(), colors.primaryContainer.toArgb()), 0)
             }
         }
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().hazeSource(hazeState)) {
             // While a widget is being resized, a click anywhere else on the desktop ends it.
             if (resizing != null) Box(Modifier.fillMaxSize().pointerInput(Unit) {
                 detectTapGestures { resizing = null; resizeSpot = null }
             })
             widgets.forEach { widget -> androidx.compose.runtime.key("w${widget.appWidgetId}") { DesktopWidgetItem(widget) } }
-            if (desktopIcons) shortcuts.forEach { shortcut ->
-                val app = apps[shortcut.packageName] ?: return@forEach
-                androidx.compose.runtime.key("s${shortcut.packageName}") { DesktopIcon(app, shortcut) }
+            if (desktopIcons) {
+                // Fixed HyperDroid-style "This PC" icon in top-left corner opening Win11 File Explorer
+                var thisPcHovered by remember { mutableStateOf(false) }
+                Column(
+                    Modifier.offset { IntOffset((GRID_MARGIN.value * density).roundToInt(), (topInset + 8 * density).roundToInt()) }
+                        .size(CELL)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (thisPcHovered) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                        .pointerButtons(onHover = { thisPcHovered = it })
+                        .clickable { host.openFileExplorer() }
+                        .padding(top = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Win11Icons.Icon("this_pc", size = 46.dp)
+                    WallpaperText("This PC", Modifier.padding(top = 4.dp))
+                }
+                shortcuts.forEach { shortcut ->
+                    val app = apps[shortcut.packageName] ?: return@forEach
+                    androidx.compose.runtime.key("s${shortcut.packageName}") { DesktopIcon(app, shortcut) }
+                }
             }
         }
     }
@@ -1513,15 +1906,19 @@ internal class BookUi(
     // region Book's own windows
 
     fun openWindow(kind: String, page: String? = null) {
-        if (page != null) settingsContent.page = page
+        when (kind) {
+            "settings" -> if (page != null) settingsContent.page = page
+            "explorer" -> if (page != null) explorerContent.navigateTo(page)
+            "taskmgr" -> if (page != null) taskManagerContent.selectTab(page)
+        }
         bookWindows.firstOrNull { it.kind == kind }?.let { existing ->
             existing.minimized = false
             raiseWindow(existing)
             return
         }
         val work = workArea()
-        val w = minOf(work.width() * .72f, 1080 * density).roundToInt()
-        val h = minOf(work.height() * .82f, 720 * density).roundToInt()
+        val w = minOf(work.width() * .76f, 1080 * density).roundToInt()
+        val h = minOf(work.height() * .84f, 720 * density).roundToInt()
         val step = (32 * density).roundToInt() * bookWindows.size
         val left = work.left + (work.width() - w) / 2 + step
         val top = work.top + (work.height() - h) / 2 + step
@@ -1554,16 +1951,55 @@ internal class BookUi(
 
     val hasWindows: Boolean get() = bookWindows.any { !it.minimized }
 
-    private fun windowTitle(kind: String) =
-        if (kind == "settings") tr("uiDextopBookSettings") else tr("uiWidgets")
+    private fun windowTitle(kind: String) = when (kind) {
+        "settings" -> "Settings"
+        "explorer" -> "This PC"
+        "taskmgr" -> "Task Manager"
+        else -> tr("uiWidgets")
+    }
 
-    private fun windowSymbol(kind: String) = if (kind == "settings") "settings" else "widgets"
+    private fun windowSymbol(kind: String) = when (kind) {
+        "settings" -> "settings"
+        "explorer" -> "folder"
+        "taskmgr" -> "monitoring"
+        else -> "widgets"
+    }
+
+    private fun windowWin11Icon(kind: String) = when (kind) {
+        "settings" -> "settings"
+        "explorer" -> "this_pc"
+        "taskmgr" -> "task_manager"
+        else -> "widgets"
+    }
 
     @Composable
     private fun BookWindows() {
         Box(Modifier.fillMaxSize()) {
             bookWindows.forEach { window -> androidx.compose.runtime.key(window.kind) { BookWindowFrame(window) } }
         }
+    }
+
+    @Composable
+    private fun Win11CaptionButton(
+        symbol: String,
+        isClose: Boolean = false,
+        tint: Color,
+        onClick: () -> Unit,
+    ) {
+        var hovered by remember { mutableStateOf(false) }
+        val bg = when {
+            hovered && isClose -> FluentTokens.CloseHoverRed
+            hovered -> Color.White.copy(alpha = 0.08f)
+            else -> Color.Transparent
+        }
+        val fg = if (hovered && isClose) Color.White else tint
+        Box(
+            Modifier.size(width = 46.dp, height = 38.dp)
+                .background(bg)
+                .pointerButtons(onHover = { hovered = it })
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { Sym(symbol, fg, 16.dp) }
     }
 
     @Composable
@@ -1585,10 +2021,8 @@ internal class BookUi(
         val top = lerp(f.top, work.top)
         val width = lerp(f.width(), work.width())
         val height = lerp(f.height(), work.height())
-        val corner = 16.dp * (1f - toMax)
+        val corner = 12.dp * (1f - toMax)
         val active = bookWindows.lastOrNull() === window
-        // Minimizing shrinks into its dock icon (the window's centre moves onto the icon's), and
-        // restoring grows out of it again. The dock reports screen coordinates.
         val origin = IntArray(2).also(LocalView.current::getLocationOnScreen)
         val icon = window.dockIcon
         val centerX = left + width / 2f
@@ -1605,12 +2039,14 @@ internal class BookUi(
                 Modifier.fillMaxSize().blockPointer()
                     .pointerInput(window) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); raiseWindow(window) } },
                 shape = RoundedCornerShape(corner),
-                color = colors.surfaceContainerLow,
-                shadowElevation = if (window.maximized) 0.dp else if (active) 10.dp else 4.dp,
+                color = colors.surfaceContainer,
+                border = if (window.maximized) null else BorderStroke(1.dp, colors.outlineVariant),
+                shadowElevation = if (window.maximized) 0.dp else if (active) 14.dp else 6.dp,
             ) {
                 Column(Modifier.fillMaxSize()) {
                     Row(
-                        Modifier.fillMaxWidth().height(44.dp).background(if (active) colors.surfaceContainerHigh else colors.surfaceContainer)
+                        Modifier.fillMaxWidth().height(38.dp)
+                            .background(if (active) colors.surfaceContainer else colors.surfaceContainerLow)
                             .pointerInput(window) {
                                 detectTapGestures(onDoubleTap = { window.maximized = !window.maximized })
                             }
@@ -1618,7 +2054,6 @@ internal class BookUi(
                                 detectDragGestures(
                                     onDragStart = { start ->
                                         if (window.maximized) {
-                                            // Out of maximized: the restored frame follows the pointer.
                                             val ratio = (start.x / width).coerceIn(0f, 1f)
                                             val w = window.frame.width()
                                             val l = (left + start.x - w * ratio).roundToInt()
@@ -1630,27 +2065,29 @@ internal class BookUi(
                                     change.consume()
                                     val r = Rect(window.frame)
                                     r.offset(amount.x.roundToInt(), amount.y.roundToInt())
-                                    // The title bar stays reachable below the status bar.
                                     if (r.top < work.top) r.offsetTo(r.left, work.top)
                                     window.frame = r
                                 }
                             }
-                            .padding(start = 12.dp, end = 6.dp),
+                            .padding(start = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Box(Modifier.size(24.dp).clip(CircleShape).background(colors.primary), contentAlignment = Alignment.Center) {
-                            Sym(windowSymbol(window.kind), colors.onPrimary, 16.dp, filled = true)
-                        }
-                        Text(windowTitle(window.kind), style = MaterialTheme.typography.titleSmall,
+                        Win11Icons.Icon(windowWin11Icon(window.kind), size = 18.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(windowTitle(window.kind), style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
                             color = if (active) colors.onSurface else colors.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        BookIconButton("remove", { minimizeWindow(window) }, size = 32.dp, tint = colors.onSurfaceVariant)
-                        BookIconButton(if (window.maximized) "filter_none" else "crop_square", { window.maximized = !window.maximized },
-                            size = 32.dp, tint = colors.onSurfaceVariant)
-                        BookIconButton("close", { closeWindow(window) }, size = 32.dp, tint = colors.onSurfaceVariant)
+                        Win11CaptionButton("remove", tint = colors.onSurfaceVariant) { minimizeWindow(window) }
+                        Win11CaptionButton(if (window.maximized) "filter_none" else "crop_square", tint = colors.onSurfaceVariant) { window.maximized = !window.maximized }
+                        Win11CaptionButton("close", isClose = true, tint = colors.onSurfaceVariant) { closeWindow(window) }
                     }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(colors.outlineVariant))
                     Box(Modifier.fillMaxSize()) {
-                        if (window.kind == "settings") settingsContent.Content() else picker.Content()
+                        when (window.kind) {
+                            "settings" -> settingsContent.Content()
+                            "explorer" -> explorerContent.Content()
+                            "taskmgr" -> taskManagerContent.Content()
+                            else -> picker.Content()
+                        }
                     }
                 }
             }
@@ -1774,8 +2211,8 @@ internal class BookUi(
     companion object {
         /** Desktop items of the Linux container's ~/Desktop: this prefix and the item's name. */
         const val LINUX_DESKTOP_PREFIX = "linuxdesk:"
-        private val TOP_BAR = 36.dp
-        private val DOCK = 60.dp
+        private val TOP_BAR = 0.dp
+        private val DOCK = 48.dp
         private val CELL = 96.dp
         private val GRID_MARGIN = 16.dp
         private val PANEL_SHADOW = 12.dp

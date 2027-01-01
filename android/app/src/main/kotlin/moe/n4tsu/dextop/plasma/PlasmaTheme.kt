@@ -37,6 +37,41 @@ internal data class PlasmaPalette(
 
 internal object PlasmaTheme {
     const val ACCENT_BREEZE = 0xFF3DAEE9.toInt()
+    const val ACCENT_FLUENT_DARK = 0xFF60CDFF.toInt()
+    const val ACCENT_FLUENT_BRAND = 0xFF0078D4.toInt()
+
+    val fluentDark = PlasmaPalette(
+        dark = true,
+        windowBackground = 0xFF202020.toInt(),
+        viewBackground = 0xFF1C1C1C.toInt(),
+        headerActive = 0xFF2B2B2B.toInt(),
+        headerInactive = 0xFF202020.toInt(),
+        text = 0xFFFFFFFF.toInt(),
+        inactiveText = 0xFFB3B3B3.toInt(),
+        disabledText = 0xFF717171.toInt(),
+        accent = ACCENT_FLUENT_DARK,
+        accentText = 0xFF000000.toInt(),
+        negative = 0xFFC42B1C.toInt(),
+        positive = 0xFF6CCB5F.toInt(),
+        neutral = 0xFFFCE100.toInt(),
+        panel = 0xCC1C1C1C.toInt(),
+        popup = 0xD9202020.toInt(),
+        separator = 0x14FFFFFF,
+        hover = 0x14FFFFFF,
+        pressed = 0x26FFFFFF,
+        frameOutline = 0x14FFFFFF,
+        shadow = 0x8C000000.toInt(),
+    )
+
+    val liquidGlass = fluentDark.copy(
+        windowBackground = 0xB81E242E.toInt(),
+        viewBackground = 0xA6141922.toInt(),
+        headerActive = 0xCC2A3342.toInt(),
+        panel = 0xB81A202B.toInt(),
+        popup = 0xC41D2532.toInt(),
+        separator = 0x33FFFFFF,
+        frameOutline = 0x33FFFFFF,
+    )
 
     val breezeDark = PlasmaPalette(
         dark = true,
