@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: release-apk-${{ github.ref }}
@@ -53,3 +53,18 @@ jobs:
           path: build/app/outputs/flutter-apk/app-github-release.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish 1-Tap Release APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-github-release.apk Dextop_Win11_OneUI7_120Hz_v1.0_Antigravity.apk
+          TAG="win11-120hz-latest"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" Dextop_Win11_OneUI7_120Hz_v1.0_Antigravity.apk --clobber
+          else
+            gh release create "$TAG" Dextop_Win11_OneUI7_120Hz_v1.0_Antigravity.apk \
+              --target "${{ github.sha }}" \
+              --title "Dextop Win11 Fluent Dark 120Hz v1.0 (Delupo 117/antigravity)" \
+              --notes "APK Release otimizado (R8) — Clone Windows 11 Fluent Dark (+ Liquid Glass Preview), Task Manager Zero-Idle (su/Shizuku), File Explorer (This PC), Settings Win11 e Game Focus 120Hz."
+          fi
