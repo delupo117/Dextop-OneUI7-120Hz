@@ -4,13 +4,14 @@ on:
   push:
     branches:
       - main
+      - antigravity-win11-120hz
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: debug-apk-${{ github.ref }}
+  group: release-apk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -42,13 +43,13 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build Debug APK
-        run: flutter build apk --flavor github --debug --dart-define=DISTRIBUTION_CHANNEL=github
+      - name: Build Release APK
+        run: flutter build apk --flavor github --release --dart-define=DISTRIBUTION_CHANNEL=github
 
       - name: Upload APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: dextop-oneui7-120hz-apk
-          path: build/app/outputs/flutter-apk/app-github-debug.apk
+          name: dextop-oneui7-120hz-release-apk
+          path: build/app/outputs/flutter-apk/app-github-release.apk
           if-no-files-found: error
           retention-days: 14

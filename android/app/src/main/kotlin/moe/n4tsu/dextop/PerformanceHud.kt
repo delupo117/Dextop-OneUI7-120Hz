@@ -11,14 +11,25 @@ import android.view.Choreographer
 import android.view.Gravity
 import android.widget.TextView
 
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+
 internal class PerformanceHud(
     context: Context,
     private val inputMode: () -> String
 ) : TextView(context), Choreographer.FrameCallback {
     private var frames = 0
     private var windowStarted = SystemClock.elapsedRealtime()
-    private var measuredFps = 0.0
+    @Volatile private var measuredFps = 0.0
     private val battery = context.getSystemService(BatteryManager::class.java)
+    private val batteryFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+    private var poller: ScheduledExecutorService? = null
+
+    @Volatile private var cachedBatteryPercent = 0
+    @Volatile private var cachedPower = "-- W"
+    @Volatile private var cachedTemp = "-- °C"
+    @Volatile private var cachedUsedMemoryMb = 0L
 
     init {
         setTextColor(Color.WHITE)
@@ -33,12 +44,47 @@ internal class PerformanceHud(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        windowStarted = SystemClock.elapsedRealtime()
+        frames = 0
+        startTelemetryPoller()
         Choreographer.getInstance().postFrameCallback(this)
     }
 
     override fun onDetachedFromWindow() {
         Choreographer.getInstance().removeFrameCallback(this)
+        stopTelemetryPoller()
         super.onDetachedFromWindow()
+    }
+
+    private fun startTelemetryPoller() {
+        stopTelemetryPoller()
+        val executor = Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "DextopPerfHud").apply { isDaemon = true }
+        }
+        executor.scheduleWithFixedDelay({
+            runCatching {
+                val runtime = Runtime.getRuntime()
+                cachedUsedMemoryMb = (runtime.totalMemory() - runtime.freeMemory()) / 1048576
+                cachedBatteryPercent = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                    .coerceIn(0, 100)
+                val currentMicroamps = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+                val voltageMillivolts = context.registerReceiver(null, batteryFilter)
+                    ?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+                val watts = kotlin.math.abs(currentMicroamps.toDouble()) * voltageMillivolts / 1_000_000_000.0
+                cachedPower = if (currentMicroamps != Int.MIN_VALUE && voltageMillivolts > 0) {
+                    "%.2f W".format(watts)
+                } else {
+                    "-- W"
+                }
+                cachedTemp = CpuTemperature.formatted()
+            }
+        }, 0L, 1000L, TimeUnit.MILLISECONDS)
+        poller = executor
+    }
+
+    private fun stopTelemetryPoller() {
+        poller?.shutdownNow()
+        poller = null
     }
 
     override fun doFrame(frameTimeNanos: Long) {
@@ -49,21 +95,6 @@ internal class PerformanceHud(
             measuredFps = frames * 1000.0 / elapsed
             frames = 0
             windowStarted = now
-            val runtime = Runtime.getRuntime()
-            val usedMemory = (runtime.totalMemory() - runtime.freeMemory()) / 1048576
-            val batteryPercent = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                .coerceIn(0, 100)
-            val currentMicroamps = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-            val voltageMillivolts = context.registerReceiver(
-                null,
-                IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-            )?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
-            val watts = kotlin.math.abs(currentMicroamps.toDouble()) * voltageMillivolts / 1_000_000_000.0
-            val power = if (currentMicroamps != Int.MIN_VALUE && voltageMillivolts > 0) {
-                "%.2f W".format(watts)
-            } else {
-                "-- W"
-            }
             val localizedInputMode = when (val mode = inputMode()) {
                 "mouse" -> NativeStrings.text("nativeInputMouse")
                 "touch" -> NativeStrings.text("nativeInputTouch")
@@ -73,11 +104,11 @@ internal class PerformanceHud(
             }
             text = NativeStrings.text("nativePerformanceHudFormat").format(
                 measuredFps,
-                usedMemory,
-                batteryPercent,
-                power,
+                cachedUsedMemoryMb,
+                cachedBatteryPercent,
+                cachedPower,
                 localizedInputMode,
-                CpuTemperature.formatted()
+                cachedTemp
             )
         }
         Choreographer.getInstance().postFrameCallback(this)

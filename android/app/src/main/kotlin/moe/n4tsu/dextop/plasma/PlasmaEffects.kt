@@ -42,6 +42,8 @@ internal class EffectsView(context: Context, private val paletteProvider: () -> 
     }
 
     private val effects = ArrayList<Effect>()
+    private val snapshotBuffer = ArrayList<Effect>()
+    private val finishedBuffer = ArrayList<Effect>()
     var onIdle: (() -> Unit)? = null
 
     fun add(effect: Effect) {
@@ -52,17 +54,29 @@ internal class EffectsView(context: Context, private val paletteProvider: () -> 
     fun hasWork(): Boolean = effects.isNotEmpty()
 
     override fun onDraw(canvas: Canvas) {
+        if (effects.isEmpty()) {
+            onIdle?.invoke()
+            return
+        }
         val palette = paletteProvider()
         val now = SystemClock.uptimeMillis()
-        val finished = ArrayList<Effect>()
-        effects.toList().forEach { effect ->
+        snapshotBuffer.clear()
+        snapshotBuffer.addAll(effects)
+        finishedBuffer.clear()
+        for (i in 0 until snapshotBuffer.size) {
+            val effect = snapshotBuffer[i]
             val t = effect.progress(now)
             effect.draw(canvas, effect.interpolator.getInterpolation(t), palette)
-            if (t >= 1f) finished += effect
+            if (t >= 1f) finishedBuffer.add(effect)
         }
-        finished.forEach { effect ->
-            effects.remove(effect)
-            effect.onEnd?.invoke()
+        snapshotBuffer.clear()
+        if (finishedBuffer.isNotEmpty()) {
+            for (i in 0 until finishedBuffer.size) {
+                val effect = finishedBuffer[i]
+                effects.remove(effect)
+                effect.onEnd?.invoke()
+            }
+            finishedBuffer.clear()
         }
         if (effects.isNotEmpty()) postInvalidateOnAnimation() else onIdle?.invoke()
     }
